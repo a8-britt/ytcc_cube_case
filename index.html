@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Step & Repeat — Case Packing 3D</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#111; overflow:hidden; font-family:sans-serif; color:#fff; }
+#threeCanvas { position:fixed; top:0; left:0; width:100%; height:100%; z-index:1; }
+#ui { position:fixed; top:0; left:0; right:0; z-index:100; display:flex; align-items:center; gap:6px; padding:8px 12px; background:rgba(0,0,0,0.82); flex-wrap:wrap; }
+.btn { padding:5px 14px; border-radius:20px; border:1px solid #444; background:#222; color:#aaa; cursor:pointer; font-size:12px; }
+.btn:hover { background:#333; color:#fff; }
+.btn.on { background:#333; color:#fff; border-color:#888; }
+#legend { position:fixed; bottom:8px; left:10px; z-index:100; font-size:10px; color:#666; line-height:2; pointer-events:none; }
+.dot { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; vertical-align:middle; }
+#hint { position:fixed; bottom:8px; right:10px; z-index:100; font-size:10px; color:#444; pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <button class="btn on"  onclick="view(-1)">All Cases</button>
+  <button class="btn" style="color:#4ec994" onclick="view(0)">Case A</button>
+  <button class="btn" style="color:#5b9ee8" onclick="view(1)">Case B</button>
+  <button class="btn" style="color:#a07de0" onclick="view(2)">Case C</button>
+  <button class="btn" style="color:#e0884a" onclick="view(3)">Case D</button>
+  <span style="font-size:11px;color:#666;margin-left:6px;">Explode <input type="range" min="0" max="100" value="0" oninput="setExp(+this.value)" style="width:80px;vertical-align:middle;"></span>
+</div>
+<div id="legend">
+  <div><span class="dot" style="background:#4ec994"></span>Large (30×30" face, 16" deep)</div>
+  <div><span class="dot" style="background:#5b9ee8"></span>Medium (24×24" face, 16" deep)</div>
+  <div><span class="dot" style="background:#a07de0"></span>Small (18×18" face, 16" deep)</div>
+  <div><span class="dot" style="background:#e0884a"></span>Rectangle (32×18" face, 16" deep)</div>
+  <div><span class="dot" style="background:#223344;border:1px solid #446"></span>DeeJay LED TBHTUT25W (int 35×31.5×26")</div>
+</div>
+<div id="hint">Drag=rotate · Scroll=zoom · Right-drag=pan</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+var renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(0x111111);
+renderer.shadowMap.enabled = true;
+renderer.domElement.id = 'threeCanvas';
+document.body.insertBefore(renderer.domElement, document.body.firstChild);
+window.addEventListener('resize', function(){
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  cam.aspect = window.innerWidth/window.innerHeight;
+  cam.updateProjectionMatrix();
+});
+
+var scene = new THREE.Scene();
+var cam = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 2000);
+
+// Lighting
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+var sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(80,120,80); sun.castShadow=true; scene.add(sun);
+var fill = new THREE.DirectionalLight(0x8899cc, 0.3);
+fill.position.set(-60,40,-40); scene.add(fill);
+
+// World floor
+var wf = new THREE.Mesh(new THREE.PlaneGeometry(800,800), new THREE.MeshLambertMaterial({color:0x0d0d0d}));
+wf.rotation.x = -Math.PI/2; wf.receiveShadow=true; scene.add(wf);
+scene.add(new THREE.GridHelper(600,60,0x1a1a1a,0x1a1a1a));
+
+// ─── makeCube ────────────────────────────────────────────────────────────────
+// Builds an open-ended tube with 4 solid panels.
+// fW=width(X), fD=depth(Z), tH=height(Y).
+// Group origin is at BOTTOM-CENTRE of the cube.
+// Bottom of cube = y=0 within group, top = y=tH.
+function makeCube(fW, fD, tH, hex) {
+  var g = new THREE.Group();
+  var pt = 0.75;
+  function dc(h,f){ var c=new THREE.Color(h); return new THREE.Color(c.r*f,c.g*f,c.b*f); }
+  var mf = new THREE.MeshLambertMaterial({color:new THREE.Color(hex)});
+  var mb = new THREE.MeshLambertMaterial({color:dc(hex,0.65)});
+  var ms = new THREE.MeshLambertMaterial({color:dc(hex,0.82)});
+
+  // Panels — all centred at y=tH/2 (middle of cube height)
+  var front = new THREE.Mesh(new THREE.BoxGeometry(fW,tH,pt), mf);
+  front.position.set(0, tH/2, fD/2); front.castShadow=true; g.add(front);
+  var back  = new THREE.Mesh(new THREE.BoxGeometry(fW,tH,pt), mb);
+  back.position.set(0, tH/2, -fD/2); back.castShadow=true; g.add(back);
+  var left  = new THREE.Mesh(new THREE.BoxGeometry(pt,tH,fD), ms);
+  left.position.set(-fW/2, tH/2, 0); left.castShadow=true; g.add(left);
+  var right = new THREE.Mesh(new THREE.BoxGeometry(pt,tH,fD), ms);
+  right.position.set(fW/2, tH/2, 0); right.castShadow=true; g.add(right);
+
+  // Edge outline centred at y=tH/2
+  var eg = new THREE.EdgesGeometry(new THREE.BoxGeometry(fW,tH,fD));
+  var el = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({color:0x000000,transparent:true,opacity:0.3}));
+  el.position.set(0, tH/2, 0); g.add(el);
+
+  // Finger slots on top rim of front panel
+  var sm = new THREE.MeshLambertMaterial({color:dc(hex,0.4)});
+  var ns = Math.max(2, Math.floor(fW/8));
+  for (var i=1; i<=ns; i++) {
+    var sl = new THREE.Mesh(new THREE.BoxGeometry(1.5,5,pt*1.1), sm);
+    sl.position.set(-fW/2+(fW/(ns+1))*i, tH-3, fD/2); g.add(sl);
+  }
+
+  // Corner brackets at top rim
+  var bm = new THREE.MeshLambertMaterial({color:0xc8a060});
+  [[-fW/2,fD/2],[fW/2,fD/2],[-fW/2,-fD/2],[fW/2,-fD/2]].forEach(function(bc){
+    var bx=new THREE.Mesh(new THREE.BoxGeometry(4,1,1),bm);
+    bx.position.set(bc[0]+(bc[0]>0?-2:2), tH, bc[1]); g.add(bx);
+    var bz=new THREE.Mesh(new THREE.BoxGeometry(1,1,4),bm);
+    bz.position.set(bc[0], tH, bc[1]+(bc[1]>0?-2:2)); g.add(bz);
+  });
+  return g;
+}
+
+// ─── makeCase ────────────────────────────────────────────────────────────────
+// Ghost case. Interior iW×iH×iD.
+// IMPORTANT: case is built so its INTERIOR FLOOR sits at y=0.
+// Interior spans y=0 to y=iH. Walls/lid above that.
+function makeCase(iW, iH, iD) {
+  var g = new THREE.Group();
+  var t = 1.5; // wall thickness
+  var wm = new THREE.MeshLambertMaterial({color:0x3a5a7a,transparent:true,opacity:0.11,depthWrite:false,side:THREE.DoubleSide});
+  var fm = new THREE.MeshLambertMaterial({color:0x3a5a7a,transparent:true,opacity:0.03,depthWrite:false,side:THREE.DoubleSide});
+
+  // Floor: top surface at y=0, panel extends downward
+  var flr = new THREE.Mesh(new THREE.BoxGeometry(iW,t,iD), wm);
+  flr.position.set(0, -t/2, 0); g.add(flr);
+
+  // Lid: bottom surface at y=iH
+  var lid = new THREE.Mesh(new THREE.BoxGeometry(iW,t,iD), wm);
+  lid.position.set(0, iH+t/2, 0); g.add(lid);
+
+  // Left/right walls: span y=0 to y=iH, centred at iH/2
+  var lw = new THREE.Mesh(new THREE.BoxGeometry(t,iH,iD), wm);
+  lw.position.set(-iW/2, iH/2, 0); g.add(lw);
+  var rw = new THREE.Mesh(new THREE.BoxGeometry(t,iH,iD), wm);
+  rw.position.set(iW/2, iH/2, 0); g.add(rw);
+
+  // Back wall
+  var bk = new THREE.Mesh(new THREE.BoxGeometry(iW,iH,t), wm);
+  bk.position.set(0, iH/2, -iD/2); g.add(bk);
+
+  // Front wall (most transparent so we see inside)
+  var fr = new THREE.Mesh(new THREE.BoxGeometry(iW,iH,t), fm);
+  fr.position.set(0, iH/2, iD/2); g.add(fr);
+
+  // Edge lines spanning y=0 to y=iH
+  var eg = new THREE.EdgesGeometry(new THREE.BoxGeometry(iW,iH,iD));
+  var el = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({color:0x5588bb,transparent:true,opacity:0.85}));
+  el.position.set(0, iH/2, 0); g.add(el);
+
+  // Caster wheels below floor
+  var wg = new THREE.CylinderGeometry(1.75,1.75,1.5,12);
+  var wmat = new THREE.MeshLambertMaterial({color:0x1a1a1a});
+  [[-iW/2+4,-iD/2+4],[iW/2-4,-iD/2+4],[-iW/2+4,iD/2-4],[iW/2-4,iD/2-4]].forEach(function(p){
+    var w=new THREE.Mesh(wg,wmat);
+    w.rotation.z=Math.PI/2; w.position.set(p[0],-t-1.75,p[1]); g.add(w);
+  });
+  return g;
+}
+
+function makeLabel(text, col) {
+  var cv=document.createElement('canvas'); cv.width=512; cv.height=64;
+  var ctx=cv.getContext('2d');
+  ctx.clearRect(0,0,512,64);
+  ctx.fillStyle=col; ctx.font='bold 26px sans-serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(text,256,32);
+  var sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),transparent:true}));
+  sp.scale.set(36,5,1); return sp;
+}
+
+// ─── Scene data ───────────────────────────────────────────────────────────────
+// DeeJay LED TBHTUT25W: interior 35"W × 31.5"D × 26"H
+// All cubes tube-axis=Y (vertical), open top & bottom, 16" tall.
+// In makeCase above, interior floor = y=0. So cubes placed at y=0 sit ON the floor.
+// makeCube group origin = bottom of cube, so position.y=0 means bottom of cube at y=0. PERFECT.
+
+var IW=35, IH=26, ID=31.5;
+
+// Cases A/B/C: cubes nested concentrically, all at y=0 (floor), staggered 0.3 to avoid z-fighting
+// Case D: rectangle (32W×16D×18H) + medium slotted inside (24W×16D×16H), both at y=0
+
+var CASES = [
+  {
+    id:'A', col:'#4ec994',
+    label:'Case A · Large + Medium + Small nested · 16" tall · DeeJay TBHTUT25W',
+    cubes:[
+      {fw:30,fd:30,th:16, hex:'#4ec994', y:0,   ex:[0,38,0]},
+      {fw:24,fd:24,th:16, hex:'#5b9ee8', y:0.3, ex:[0,56,0]},
+      {fw:18,fd:18,th:16, hex:'#a07de0', y:0.6, ex:[0,72,0]},
+    ]
+  },
+  {
+    id:'B', col:'#5b9ee8',
+    label:'Case B · Large + Medium nested · 16" tall · DeeJay TBHTUT25W',
+    cubes:[
+      {fw:30,fd:30,th:16, hex:'#4ec994', y:0,   ex:[0,38,0]},
+      {fw:24,fd:24,th:16, hex:'#5b9ee8', y:0.3, ex:[0,56,0]},
+    ]
+  },
+  {
+    id:'C', col:'#a07de0',
+    label:'Case C · Large + Medium nested · 16" tall · DeeJay TBHTUT25W',
+    cubes:[
+      {fw:30,fd:30,th:16, hex:'#4ec994', y:0,   ex:[0,38,0]},
+      {fw:24,fd:24,th:16, hex:'#5b9ee8', y:0.3, ex:[0,56,0]},
+    ]
+  },
+  {
+    id:'D', col:'#e0884a',
+    label:'Case D · Rectangle + Medium interlocked · DeeJay TBHTUT25W',
+    cubes:[
+      // Rectangle: real dims 32"W × 18"D × 16"H — upright, tube axis Y, open top/bottom
+      {fw:32,fd:18,th:16, hex:'#e0884a', rotX:0, y:0, ex:[0,38,0]},
+      // Medium: 24"W × 24"D × 16"H rotated 90deg around X, tube axis runs Z (front-back)
+      // After rotX PI/2: old y(0..16) becomes new -z(0..-16), old z(-12..+12) becomes new y(-12..+12)
+      // position.y=12 grounds it (y: 0..24). position.z=+8 centres it (z: -8..+8)
+      {fw:24,fd:24,th:16, hex:'#5b9ee8', rotX:Math.PI/2, y:12, zOff:-8, ex:[0,56,0]},
+    ]
+  },
+];
+
+var GRID = [
+  new THREE.Vector3(-55,0,-40),
+  new THREE.Vector3( 55,0,-40),
+  new THREE.Vector3(-55,0, 40),
+  new THREE.Vector3( 55,0, 40),
+];
+
+var caseGroups=[], cubeEntries=[];
+
+CASES.forEach(function(cd,ci){
+  var root = new THREE.Group();
+  root.add(makeCase(IW,IH,ID));
+
+  var lbl = makeLabel('Case '+cd.id, cd.col);
+  lbl.position.set(0, IH+12, 0); root.add(lbl);
+
+  var entries=[];
+  cd.cubes.forEach(function(cu){
+    var mesh = makeCube(cu.fw, cu.fd, cu.th, cu.hex);
+    if (cu.rotX) mesh.rotation.x = cu.rotX;
+    var zOff = cu.zOff || 0;
+    mesh.position.set(0, cu.y, zOff);
+    root.add(mesh);
+    entries.push({mesh:mesh, restY:cu.y, restZ:zOff, ex:cu.ex});
+  });
+
+  cubeEntries.push(entries);
+  root.position.copy(GRID[ci]);
+  caseGroups.push(root);
+  scene.add(root);
+});
+
+// ─── Orbit controls ───────────────────────────────────────────────────────────
+var o={th:0.65,ph:0.78,r:155,tTh:0.65,tPh:0.78,tR:155,lx:0,ly:8,lz:0,tlx:0,tlz:0,drag:false,rd:false,mx:0,my:0,auto:true};
+
+function updateCam(){
+  cam.position.set(
+    o.lx+o.r*Math.sin(o.ph)*Math.sin(o.th),
+    o.ly+o.r*Math.cos(o.ph),
+    o.lz+o.r*Math.sin(o.ph)*Math.cos(o.th)
+  );
+  cam.lookAt(o.lx, o.ly, o.lz);
+}
+
+renderer.domElement.addEventListener('mousedown',function(e){o.drag=true;o.rd=(e.button===2);o.mx=e.clientX;o.my=e.clientY;o.auto=false;});
+document.addEventListener('mouseup',function(){o.drag=false;});
+document.addEventListener('mousemove',function(e){
+  if(!o.drag)return;
+  var dx=e.clientX-o.mx,dy=e.clientY-o.my;
+  o.mx=e.clientX;o.my=e.clientY;
+  if(o.rd){o.tlx-=dx*0.05;o.tlz-=dy*0.05;}
+  else{o.tTh-=dx*0.008;o.tPh=Math.max(0.1,Math.min(1.45,o.tPh-dy*0.008));}
+});
+renderer.domElement.addEventListener('contextmenu',function(e){e.preventDefault();});
+renderer.domElement.addEventListener('wheel',function(e){o.tR=Math.max(25,Math.min(400,o.tR+e.deltaY*0.18));e.preventDefault();},{passive:false});
+var tc=[];
+renderer.domElement.addEventListener('touchstart',function(e){tc=[...e.touches];o.auto=false;},{passive:false});
+renderer.domElement.addEventListener('touchmove',function(e){
+  e.preventDefault();
+  if(e.touches.length===1&&tc.length===1){o.tTh-=(e.touches[0].clientX-tc[0].clientX)*0.01;o.tPh=Math.max(0.1,Math.min(1.45,o.tPh-(e.touches[0].clientY-tc[0].clientY)*0.01));}
+  else if(e.touches.length===2&&tc.length===2){var p=Math.hypot(tc[0].clientX-tc[1].clientX,tc[0].clientY-tc[1].clientY),cc=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);o.tR=Math.max(25,Math.min(400,o.tR-(cc-p)*0.35));}
+  tc=[...e.touches];
+},{passive:false});
+
+// ─── View / Explode ───────────────────────────────────────────────────────────
+var expT=0;
+function setExp(v){expT=v/100;}
+
+function view(i){
+  if(i===-1){
+    caseGroups.forEach(function(g,j){g.visible=true;g.position.copy(GRID[j]);});
+    o.tR=155;o.tTh=0.65;o.tPh=0.78;o.tlx=0;o.tlz=0;
+  } else {
+    caseGroups.forEach(function(g,j){g.visible=(j===i);g.position.set(0,0,0);});
+    o.tR=55;o.tTh=0.55;o.tPh=0.70;o.tlx=0;o.tlz=0;
+  }
+  document.querySelectorAll('.btn').forEach(function(b,j){b.classList.toggle('on',i===-1?j===0:j===i+1);});
+}
+
+function applyExplode(){
+  cubeEntries.forEach(function(entries){
+    entries.forEach(function(e){
+      e.mesh.position.x = e.ex[0]*expT;
+      e.mesh.position.y = e.restY + (e.ex[1]-e.restY)*expT;
+      e.mesh.position.z = e.restZ + e.ex[2]*expT;
+    });
+  });
+}
+
+function lerp(a,b,t){return a+(b-a)*t;}
+
+function animate(){
+  requestAnimationFrame(animate);
+  if(o.auto)o.tTh+=0.003;
+  o.th=lerp(o.th,o.tTh,0.07); o.ph=lerp(o.ph,o.tPh,0.07); o.r=lerp(o.r,o.tR,0.07);
+  o.lx=lerp(o.lx,o.tlx,0.07); o.lz=lerp(o.lz,o.tlz,0.07);
+  applyExplode(); updateCam(); renderer.render(scene,cam);
+}
+updateCam(); animate();
+</script>
+</body>
+</html>
